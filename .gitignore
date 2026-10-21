@@ -1,0 +1,14 @@
+# Local configuration and execution artifacts
+.env
+.env.*
+!.env.example
+private/
+data/
+exports/
+execution-data/
+*.log
+*.csv
+*.xlsx
+*.sqlite
+*.db
+node_modules/
