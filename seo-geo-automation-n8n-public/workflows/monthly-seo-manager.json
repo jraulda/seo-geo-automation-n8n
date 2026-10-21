@@ -1,0 +1,167 @@
+{
+  "name": "Monthly SEO Reporting - Manager",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f8c98336-d736-4f66-8e40-2ad9de6df48f",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "seo_clients_config",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        208,
+        0
+      ],
+      "id": "cb1ea3dd-0546-4141-b4fa-d3472916c827",
+      "name": "Get SEO Clients"
+    },
+    {
+      "parameters": {
+        "jsCode": "const enabled = value => value === true || ['true', '1', 'yes'].includes(String(value ?? '').trim().toLowerCase());\nreturn $input.all().filter(item => {\n  const row = item.json || {};\n  return enabled(row.active) && enabled(row.monthly_enabled);\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "85251cd3-b0ac-4a9c-9990-d6e53d3b9193",
+      "name": "Filter Active Monthly Clients"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SELECT_IMPORTED_CLIENT_WORKER",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        672,
+        0
+      ],
+      "id": "2bd416b2-2d8a-4e88-8994-6e8767bc1af5",
+      "name": "Call SEO - Monthly Client Worker"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtDayOfMonth": 3,
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        16,
+        224
+      ],
+      "id": "7b244309-e540-4f61-90b5-4b474ff8f164",
+      "name": "Schedule Trigger - Monthly"
+    },
+    {
+      "parameters": {
+        "content": "Select the imported Client Worker in the Execute Workflow node. Configure the Google Sheet and credentials, then test with a demo account before scheduling.",
+        "height": 220,
+        "width": 530
+      },
+      "id": "3b466719-f65b-47bf-b063-f9f43f1f778a",
+      "name": "Select Imported GEO Worker",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        672,
+        224
+      ]
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Get SEO Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get SEO Clients": {
+      "main": [
+        [
+          {
+            "node": "Filter Active Monthly Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Active Monthly Clients": {
+      "main": [
+        [
+          {
+            "node": "Call SEO - Monthly Client Worker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger - Monthly": {
+      "main": [
+        [
+          {
+            "node": "Get SEO Clients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

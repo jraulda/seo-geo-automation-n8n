@@ -1,0 +1,687 @@
+{
+  "name": "GEO Browser Capture - Review Queue",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "cf9881b7-f962-4bcf-b53b-48d990786d07",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1536,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_prompts",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "ab7b525b-03eb-4b89-b0a5-9089d37964d0",
+      "name": "Read GEO Prompts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1328,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_capture_queue",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "6d908f11-ef8a-41b2-a83f-b3d6947f3dc6",
+      "name": "Read Existing Captures",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -1104,
+        192
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Set the same batch ID and expected count in the reviewed-batch publisher.\nconst batch = 'DEMO-GEO-BASELINE-001';\nconst expected = 24;\nconst site = 'Example Store';\nconst domain = 'example.com';\nconst promptSet = 'Example Store GEO';\nconst prompts = $('Read GEO Prompts').all().map(item => item.json).filter(row =>\n  row.site === site && row.domain === domain && row.prompt_set === promptSet &&\n  [true, 'TRUE', 'true', 1, '1'].includes(row.active)\n);\nconst existing = $input.all().map(item => item.json).filter(row => row.task_id);\nif (prompts.length !== expected) throw Error('Expected ' + expected + ' active prompts; found ' + prompts.length);\nif (new Set(prompts.map(row => row.prompt_id)).size !== expected) throw Error('Duplicate prompt_id');\nconst tasks = prompts.map(row => {\n  if (!String(row.prompt_text ?? '').trim()) throw Error('Missing prompt text: ' + row.prompt_id);\n  return {...row, engine: 'ChatGPT', capture_mode: 'auto_complete', batch_id: batch,\n    task_id: batch + '|' + row.prompt_id + '|ChatGPT'};\n});\nconst pending = tasks.filter(task => {\n  const matches = existing.filter(row => row.task_id === task.task_id);\n  if (matches.length > 1) throw Error('Duplicate task_id: ' + task.task_id);\n  if (!matches.length) return true;\n  const row = matches[0];\n  for (const key of ['prompt_text', 'domain', 'engine', 'market', 'language', 'target_page']) {\n    if (String(row[key] ?? '') !== String(task[key] ?? '')) throw Error('Configuration changed: ' + task.task_id);\n  }\n  if (['completed', 'needs_review'].includes(row.status) && String(row.answer_text ?? '').trim() && row.observed_at) return false;\n  throw Error('Incomplete existing capture requires review: ' + task.task_id);\n});\nreturn [{json:{batch_id:batch,total:expected,already_saved:expected-pending.length,pending_count:pending.length,tasks,pending}}];"
+      },
+      "id": "b0f04163-c337-4382-85b5-ec54d8fda814",
+      "name": "Prepare Baseline",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7606f9b4-aeae-4432-a1c1-abd29b99c80d",
+              "leftValue": "={{ $json.pending_count > 0 ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "85dbdbfd-7967-49c2-a46f-8bc4424d5ff1",
+      "name": "Has Pending Prompts",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -656,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $json.pending.map(p=>({json:p}));"
+      },
+      "id": "1cb1a09a-cf65-461e-9c04-b8b499e3d536",
+      "name": "Expand Pending Prompts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "ff11fded-fc83-44a0-b96c-c23f9455b76c",
+      "name": "Loop Over Prompts",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -224,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:3210/jobs",
+        "authentication": "none",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "3e83e79a-af83-47f6-b37f-803818226318",
+      "name": "Start Browser Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "d7da8708-f313-418c-a7b3-19d090b62302",
+      "name": "Wait 5 Seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://127.0.0.1:3210/jobs/' + $json.job_id }}",
+        "authentication": "none",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "d55b58ed-d576-4b4a-aeb1-571a029826f5",
+      "name": "Read Browser Job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7606f9b4-aeae-4432-a1c1-abd29b99c80d",
+              "leftValue": "={{ ['done','error'].includes($json.state) ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6e318004-e28a-4527-8723-8accd1e836c1",
+      "name": "Job Finished",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "if($json.state!=='done')throw Error($json.error||'Capture failed; batch stopped');\nconst r=$json.result;\nconst p=$('Prepare Baseline').first().json.tasks.find(t=>t.task_id===r?.task_id);\nif(!p||!r?.answer_text?.trim()||!r.observed_at)throw Error('Missing or mismatched capture');\nif(r.status!=='needs_review')throw Error('Unexpected service result status');\nif(r.answer_text.length>45000||(r.cited_urls||'').length>45000)throw Error('Oversize Sheets cell; evidence retained locally');\nreturn [{json:{...p,...r}}];"
+      },
+      "id": "45e0fa19-b797-4359-857b-b5f1f1caec60",
+      "name": "Validate Capture",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_capture_queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task_id": "={{ $json.task_id ?? \"\" }}",
+            "batch_id": "={{ $json.batch_id ?? \"\" }}",
+            "prompt_set": "={{ $json.prompt_set ?? \"\" }}",
+            "site": "={{ $json.site ?? \"\" }}",
+            "domain": "={{ $json.domain ?? \"\" }}",
+            "prompt_id": "={{ $json.prompt_id ?? \"\" }}",
+            "engine": "={{ $json.engine ?? \"\" }}",
+            "model_or_surface": "={{ $json.model_or_surface ?? \"\" }}",
+            "market": "={{ $json.market ?? \"\" }}",
+            "language": "={{ $json.language ?? \"\" }}",
+            "topic_cluster": "={{ $json.topic_cluster ?? \"\" }}",
+            "intent": "={{ $json.intent ?? \"\" }}",
+            "prompt_text": "={{ $json.prompt_text ?? \"\" }}",
+            "target_page": "={{ $json.target_page ?? \"\" }}",
+            "status": "={{ $json.status ?? \"\" }}",
+            "observed_at": "={{ $json.observed_at ?? \"\" }}",
+            "test_location": "={{ $json.test_location ?? \"\" }}",
+            "answer_text": "={{ $json.answer_text ?? \"\" }}",
+            "cited_urls": "={{ $json.cited_urls ?? \"\" }}",
+            "evidence_url": "={{ $json.evidence_url ?? \"\" }}",
+            "brand_mentioned": "={{ $json.brand_mentioned ?? \"\" }}",
+            "notes": "={{ $json.notes ?? \"\" }}"
+          },
+          "matchingColumns": [
+            "task_id"
+          ],
+          "schema": [
+            {
+              "id": "task_id",
+              "displayName": "task_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prompt_set",
+              "displayName": "prompt_set",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "site",
+              "displayName": "site",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "domain",
+              "displayName": "domain",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prompt_id",
+              "displayName": "prompt_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "engine",
+              "displayName": "engine",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model_or_surface",
+              "displayName": "model_or_surface",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "market",
+              "displayName": "market",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "language",
+              "displayName": "language",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topic_cluster",
+              "displayName": "topic_cluster",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "intent",
+              "displayName": "intent",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prompt_text",
+              "displayName": "prompt_text",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "target_page",
+              "displayName": "target_page",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "observed_at",
+              "displayName": "observed_at",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "test_location",
+              "displayName": "test_location",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "answer_text",
+              "displayName": "answer_text",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cited_urls",
+              "displayName": "cited_urls",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence_url",
+              "displayName": "evidence_url",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand_mentioned",
+              "displayName": "brand_mentioned",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "be71a099-f9b9-4c5d-83c6-4d49425872c0",
+      "name": "Save Browser Capture",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1104,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$('Prepare Baseline').first().json;\nreturn [{json:{batch_id:p.batch_id,total:p.total,already_saved:p.already_saved,saved_this_run:p.pending_count,status:'captures_saved_review_pending',note:'Capture complete; manually review '+p.total+' rows before publishing metrics. Review brand mentions and cited pages against the captured answer.'}}];"
+      },
+      "id": "13516b4a-8048-4500-b013-157705da4539",
+      "name": "Batch Finished",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "Configure your own prompt and capture queue sheets and the local browser capture service at 127.0.0.1:3210. Capture results require manual review before publishing. The browser service is not included in this repository.",
+        "height": 460,
+        "width": 720
+      },
+      "id": "d556acb2-3cad-4241-8801-4eeac6fc38f1",
+      "name": "Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1536,
+        480
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read GEO Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read GEO Prompts": {
+      "main": [
+        [
+          {
+            "node": "Read Existing Captures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Existing Captures": {
+      "main": [
+        [
+          {
+            "node": "Prepare Baseline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Baseline": {
+      "main": [
+        [
+          {
+            "node": "Has Pending Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Pending Prompts": {
+      "main": [
+        [
+          {
+            "node": "Expand Pending Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Batch Finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Pending Prompts": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Prompts": {
+      "main": [
+        [
+          {
+            "node": "Batch Finished",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Start Browser Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Browser Job": {
+      "main": [
+        [
+          {
+            "node": "Wait 5 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 5 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Read Browser Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Browser Job": {
+      "main": [
+        [
+          {
+            "node": "Job Finished",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Finished": {
+      "main": [
+        [
+          {
+            "node": "Validate Capture",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 5 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Capture": {
+      "main": [
+        [
+          {
+            "node": "Save Browser Capture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Browser Capture": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

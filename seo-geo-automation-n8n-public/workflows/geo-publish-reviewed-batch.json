@@ -1,0 +1,556 @@
+{
+  "name": "GEO - Publish Reviewed Batch",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "232f7b77-e250-4327-b680-5204a4c1b7f5",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{batch_id:'DEMO-GEO-BASELINE-001',expected_observations:24}}];"
+      },
+      "id": "77da11cb-ed18-42c0-a8b4-dd84c2def29e",
+      "name": "Select Reviewed Batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_capture_queue",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "17565b1d-3825-471e-86e3-774cea9c9640",
+      "name": "Read Reviewed Captures",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compatibility fix: self-contained HTTP URL parsing for n8n Code sandbox.\nconst str=v=>String(v??'').trim();\nfunction parseWebUrl(value){\n const input=String(value??'').trim();\n const m=/^(https?):\\/\\/([^/?#]+)([^?#]*)(?:\\?([^#]*))?(?:#.*)?$/i.exec(input);\n if(!m||/[\\\\\\u0000-\\u0020\\u007f]/.test(input))throw Error('Invalid HTTP(S) source URL: '+input);\n const authority=/^([a-z0-9.-]+)(?::([0-9]{1,5}))?$/i.exec(m[2]);\n if(!authority||authority[1].split('.').some(p=>!p||!/^([a-z0-9]|[a-z0-9][a-z0-9-]*[a-z0-9])$/i.test(p))||(authority[2]&&Number(authority[2])>65535))throw Error('Unsupported source URL host; review: '+input);\n const protocol=m[1].toLowerCase(),hostname=authority[1].toLowerCase().replace(/^www\\./,'');\n let port=authority[2]?String(Number(authority[2])):'';\n if((protocol==='http'&&port==='80')||(protocol==='https'&&port==='443'))port='';\n const parts=[];\n for(const p of (m[3]||'/').split('/')){\n  const dot=p.replace(/%2e/ig,'.');\n  if(dot==='..'){if(parts.length>1)parts.pop();}else if(dot!=='.')parts.push(p);\n }\n const pathname=parts.join('/')||'/';\n return {protocol,hostname,port,pathname,query:m[4]||''};\n}\nfunction canonical(url){\n const u=parseWebUrl(url),decode=s=>decodeURIComponent(s.replace(/\\+/g,' '));\n const encode=s=>encodeURIComponent(s).replace(/[!'()~]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g,'+');\n const pairs=u.query.split('&').filter(Boolean).map(part=>{const at=part.indexOf('=');return at<0?[decode(part),'']:[decode(part.slice(0,at)),decode(part.slice(at+1))];})\n  .filter(([key])=>!/^utm_/i.test(key)&&!['gclid','fbclid'].includes(key));\n pairs.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);\n const query=pairs.map(([k,v])=>encode(k)+'='+encode(v)).join('&');\n const path=(u.pathname.replace(/\\/+$/,'')||'/').replace(/[^\\x21-\\x7e]|[\"<>`{}]/gu,c=>encodeURIComponent(c));\n return u.protocol+'://'+u.hostname+(u.port?':'+u.port:'')+path+(query?'?'+query:'');\n}\nfunction utility(url){const u=parseWebUrl(url),host=u.hostname;\n return (host==='mapbox.com'&&['/','/about/maps','/about/maps/'].includes(u.pathname))||\n (host==='apps.mapbox.com'&&u.pathname.startsWith('/feedback/'))||\n (host==='openstreetmap.org'&&/^\\/copyright\\/?$/.test(u.pathname));\n}\nfunction normalize(rows,{batchId,expected=24}={}){\n const selected=rows.filter(r=>r.batch_id===batchId);\n if(selected.length!==expected)throw Error('Expected '+expected+' rows in selected batch; found '+selected.length);\n if(new Set(selected.map(r=>r.task_id)).size!==expected||new Set(selected.map(r=>r.prompt_id+'|'+r.engine)).size!==expected)throw Error('Duplicate observation');\n const domains=new Set(selected.map(r=>r.domain));if(domains.size!==1)throw Error('Batch must contain one client');\n return selected.map(inputRow=>{\n  const r={...inputRow};\n  if(typeof r.brand_mentioned!=='boolean'&&/^(true|false)$/i.test(str(r.brand_mentioned)))r.brand_mentioned=str(r.brand_mentioned).toLowerCase()==='true';\n  if(r.status!=='completed'||typeof r.brand_mentioned!=='boolean')throw Error('Review required: '+r.task_id);\n  if(!str(r.answer_text)||!str(r.evidence_url)||!Number.isFinite(Date.parse(r.observed_at)))throw Error('Incomplete evidence');\n  const raw=str(r.cited_urls).split(/\\r?\\n/).map(str).filter(Boolean);\n  const excluded=raw.filter(utility),sources=[...new Set(raw.filter(u=>!utility(u)).map(canonical))];\n  const domain=str(r.domain).toLowerCase().replace(/^www\\./,'');\n  const own=sources.filter(u=>{const h=parseWebUrl(u).hostname;return h===domain||h.endsWith('.'+domain);});\n  const target=str(r.target_page)?canonical(r.target_page):null;\n  const snapshot_date=new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(r.observed_at));\n  return {...r,snapshot_date,expected_observation_count:expected,source_urls:sources,excluded_utility_urls:excluded,own_urls:own,domain_cited:own.length>0,target_page_cited:target?own.includes(target):null};\n });\n}\nfunction summarize(rows){\n const pct=(a,b)=>b?Math.round(a/b*10000)/100:null;\n function metrics(rs){const targets=rs.filter(r=>r.target_page_cited!==null);return {observation_count:rs.length,mention_count:rs.filter(r=>r.brand_mentioned).length,mention_rate_pct:pct(rs.filter(r=>r.brand_mentioned).length,rs.length),citation_count:rs.filter(r=>r.domain_cited).length,citation_rate_pct:pct(rs.filter(r=>r.domain_cited).length,rs.length),target_eligible_count:targets.length,target_page_citation_count:targets.filter(r=>r.target_page_cited).length,target_page_citation_rate_pct:pct(targets.filter(r=>r.target_page_cited).length,targets.length)};}\n const groups=new Map();for(const r of rows){const k=JSON.stringify([r.engine,r.market,r.language,r.topic_cluster]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);}\n const counts=new Map();for(const r of rows)for(const host of new Set(r.source_urls.map(u=>parseWebUrl(u).hostname)))counts.set(host,(counts.get(host)||0)+1);\n return {schema_version:1,batch_id:rows[0].batch_id,prompt_set:rows[0].prompt_set,site:rows[0].site,domain:rows[0].domain,snapshot_start:rows.map(r=>r.snapshot_date).sort()[0],snapshot_end:rows.map(r=>r.snapshot_date).sort().at(-1),engines:[...new Set(rows.map(r=>r.engine))],surfaces:[...new Set(rows.map(r=>r.model_or_surface))],test_locations:[...new Set(rows.map(r=>r.test_location))],...metrics(rows),groups:[...groups.values()].map(rs=>({engine:rs[0].engine,market:rs[0].market,language:rs[0].language,topic_cluster:rs[0].topic_cluster,...metrics(rs)})),source_domain_frequency:[...counts].sort((a,b)=>b[1]-a[1]).map(([domain,responses])=>({domain,responses})),excluded_utility_links:rows.reduce((a,r)=>a+r.excluded_utility_urls.length,0),comparison_available:false,previous_batch_id:null,notes:'Reviewed browser sample. Market is prompt targeting; execution location is recorded per capture. Source counts are not competitor mentions. No causal attribution.'};\n}\nfunction observation(r){return {\n observation_id:r.task_id,snapshot_date:r.snapshot_date,site:r.site,domain:r.domain,prompt_id:r.prompt_id,experiment_id:'',engine:r.engine,model_or_surface:r.model_or_surface,market:r.market,language:r.language,prompt_text:r.prompt_text,intent:r.intent,topic_cluster:r.topic_cluster,target_page:r.target_page,brand_mentioned:r.brand_mentioned,target_page_cited:r.target_page_cited??'',cited_url:r.own_urls.join('\\n'),cited_domain:r.domain_cited?r.domain:'',citation_rank:'',answer_position:'',sentiment:'',competitors_mentioned:'',source:'browser_reviewed',source_record_id:r.task_id,evidence_url:r.evidence_url,notes:JSON.stringify({schema_version:1,batch_id:r.batch_id,prompt_set:r.prompt_set,observed_at:r.observed_at,expected_observation_count:r.expected_observation_count,test_location:r.test_location,target_eligible:r.target_page_cited!==null,all_source_urls:r.source_urls,excluded_utility_urls:r.excluded_utility_urls,competitor_review_available:false,review_basis:'captured answer text and source URLs'})};}\nconst config=$('Select Reviewed Batch').first().json;\nconst rows=normalize($input.all().map(i=>i.json),{batchId:config.batch_id,expected:config.expected_observations});\nreturn [{json:{observations:rows.map(observation),summary:summarize(rows)}}];\n"
+      },
+      "id": "d502ac5f-0328-465b-9d41-518deac5e02e",
+      "name": "Build Reviewed GEO Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $json.observations.map(json=>({json}));"
+      },
+      "id": "a901e061-544d-4a9a-9d08-7a2bc1fe91f4",
+      "name": "Expand Observations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_observations",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "observation_id": "={{ $json.observation_id ?? \"\" }}",
+            "snapshot_date": "={{ $json.snapshot_date ?? \"\" }}",
+            "site": "={{ $json.site ?? \"\" }}",
+            "domain": "={{ $json.domain ?? \"\" }}",
+            "prompt_id": "={{ $json.prompt_id ?? \"\" }}",
+            "experiment_id": "={{ $json.experiment_id ?? \"\" }}",
+            "engine": "={{ $json.engine ?? \"\" }}",
+            "model_or_surface": "={{ $json.model_or_surface ?? \"\" }}",
+            "market": "={{ $json.market ?? \"\" }}",
+            "language": "={{ $json.language ?? \"\" }}",
+            "prompt_text": "={{ $json.prompt_text ?? \"\" }}",
+            "intent": "={{ $json.intent ?? \"\" }}",
+            "topic_cluster": "={{ $json.topic_cluster ?? \"\" }}",
+            "target_page": "={{ $json.target_page ?? \"\" }}",
+            "brand_mentioned": "={{ $json.brand_mentioned ?? \"\" }}",
+            "target_page_cited": "={{ $json.target_page_cited ?? \"\" }}",
+            "cited_url": "={{ $json.cited_url ?? \"\" }}",
+            "cited_domain": "={{ $json.cited_domain ?? \"\" }}",
+            "citation_rank": "={{ $json.citation_rank ?? \"\" }}",
+            "answer_position": "={{ $json.answer_position ?? \"\" }}",
+            "sentiment": "={{ $json.sentiment ?? \"\" }}",
+            "competitors_mentioned": "={{ $json.competitors_mentioned ?? \"\" }}",
+            "source": "={{ $json.source ?? \"\" }}",
+            "source_record_id": "={{ $json.source_record_id ?? \"\" }}",
+            "evidence_url": "={{ $json.evidence_url ?? \"\" }}",
+            "notes": "={{ $json.notes ?? \"\" }}"
+          },
+          "matchingColumns": [
+            "observation_id"
+          ],
+          "schema": [
+            {
+              "id": "observation_id",
+              "displayName": "observation_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "snapshot_date",
+              "displayName": "snapshot_date",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "site",
+              "displayName": "site",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "domain",
+              "displayName": "domain",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prompt_id",
+              "displayName": "prompt_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "experiment_id",
+              "displayName": "experiment_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "engine",
+              "displayName": "engine",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "model_or_surface",
+              "displayName": "model_or_surface",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "market",
+              "displayName": "market",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "language",
+              "displayName": "language",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prompt_text",
+              "displayName": "prompt_text",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "intent",
+              "displayName": "intent",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "topic_cluster",
+              "displayName": "topic_cluster",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "target_page",
+              "displayName": "target_page",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand_mentioned",
+              "displayName": "brand_mentioned",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "target_page_cited",
+              "displayName": "target_page_cited",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cited_url",
+              "displayName": "cited_url",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "cited_domain",
+              "displayName": "cited_domain",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "citation_rank",
+              "displayName": "citation_rank",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "answer_position",
+              "displayName": "answer_position",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sentiment",
+              "displayName": "sentiment",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "competitors_mentioned",
+              "displayName": "competitors_mentioned",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source_record_id",
+              "displayName": "source_record_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "evidence_url",
+              "displayName": "evidence_url",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "15b5c462-af17-43d8-9b6c-217322915b9b",
+      "name": "Upsert Reviewed Observations",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s=$('Build Reviewed GEO Data').first().json.summary;return [{json:{batch_id:s.batch_id,updated_at:new Date().toISOString(),summary_json:JSON.stringify(s)}}];"
+      },
+      "id": "84850a44-cd1a-4de6-970e-2392de75b8b0",
+      "name": "Build Summary Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "geo_tracker_summary",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "batch_id": "={{ $json.batch_id ?? \"\" }}",
+            "updated_at": "={{ $json.updated_at ?? \"\" }}",
+            "summary_json": "={{ $json.summary_json ?? \"\" }}"
+          },
+          "matchingColumns": [
+            "batch_id"
+          ],
+          "schema": [
+            {
+              "id": "batch_id",
+              "displayName": "batch_id",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "summary_json",
+              "displayName": "summary_json",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "e511a172-5085-46f9-98fc-d0eeb73abef4",
+      "name": "Upsert Tracker Summary",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1552,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "Set the batch ID and expected count to match the capture workflow. Review every captured answer, citation, and brand flag; set status=completed only after review. The publisher upserts by observation_id and does not send client reports.",
+        "height": 300,
+        "width": 720
+      },
+      "id": "5fc79f9a-f7fd-4302-82d9-3d0b54c767be",
+      "name": "Instructions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        272
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Select Reviewed Batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Reviewed Batch": {
+      "main": [
+        [
+          {
+            "node": "Read Reviewed Captures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Reviewed Captures": {
+      "main": [
+        [
+          {
+            "node": "Build Reviewed GEO Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Reviewed GEO Data": {
+      "main": [
+        [
+          {
+            "node": "Expand Observations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Observations": {
+      "main": [
+        [
+          {
+            "node": "Upsert Reviewed Observations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Reviewed Observations": {
+      "main": [
+        [
+          {
+            "node": "Build Summary Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Summary Row": {
+      "main": [
+        [
+          {
+            "node": "Upsert Tracker Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
