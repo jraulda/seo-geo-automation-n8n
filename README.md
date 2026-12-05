@@ -4,6 +4,10 @@ Portfolio-safe versions of four n8n workflows for multi-client SEO reporting and
 
 The GEO capture workflow represents a reusable pattern. The private system has separate copies for different brands and prompt batches; this repository includes one fictional 24-prompt example, rather than publishing every brand-specific copy. The monthly SEO reporting pair and the GEO capture/review pair can also be presented as separate portfolio projects.
 
+**Developed by Raúl de Alba for ISEB’s operations.**
+
+Read the [SEO/GEO reporting case study](docs/case-study.md) for the process diagram, a fictional account walkthrough, and the distinction between AI mentions, citations and referral traffic.
+
 ## What each workflow does
 
 | File | Role |
