@@ -1,21 +1,21 @@
-# SEO and GEO Reporting Workflows for n8n
+# Monthly SEO and AI visibility reporting with n8n
 
-Portfolio-safe versions of four n8n workflows for multi-client SEO reporting and reviewed AI-answer observations. The workflows are based on a working private system. This repository contains generic configuration only; no client exports, private Google Sheet IDs, credential references, or live API keys.
+A brand mention, a citation and a referral visit each tell a different story. This report keeps them separate. Four workflows bring reviewed AI answers together with Google Search Console and Google Analytics 4 data in a monthly Gmail draft. A person reviews the report before sending it.
 
-The GEO capture workflow represents a reusable pattern. The private system has separate copies for different brands and prompt batches; this repository includes one fictional 24-prompt example, rather than publishing every brand-specific copy. The monthly SEO reporting pair and the GEO capture/review pair can also be presented as separate portfolio projects.
+[Follow a sample account](docs/case-study.md) · [Inspect the account settings](examples/client-config.json) · [Set up the workflows](#setup)
 
-**Developed by Raúl de Alba for ISEB’s operations.**
+**Developed by [Raúl de Alba](https://github.com/jraulda) for ISEB’s operations.**
 
-Read the [SEO/GEO reporting case study](docs/case-study.md) for the process diagram, a fictional account walkthrough, and the distinction between AI mentions, citations and referral traffic.
+The SEO reporting pair compares periods and adds context from completed work. The generative engine optimization (GEO) pair collects answers for review and publishes reviewed observations to the reporting sheets. The public demo uses 24 fictional prompts and a mock browser service. It includes no client data or credentials.
 
 ## What each workflow does
 
 | File | Role |
 | --- | --- |
-| `workflows/monthly-seo-manager.json` | Reads enabled client configurations and calls the Client Worker. It has manual and monthly schedule triggers. |
-| `workflows/monthly-seo-client-worker.json` | Compares current and previous GSC and GA4 periods, adds PageSpeed and action-log context, integrates reviewed GEO observations and AI-referral measurements, creates a Gmail draft, and upserts a GEO summary. |
-| `workflows/geo-browser-capture.json` | Reads 24 configured prompts, starts a browser-capture job for each, and records responses in a review queue. It does not mark them reviewed. |
-| `workflows/geo-publish-reviewed-batch.json` | Requires a complete batch of manually reviewed captures, normalizes cited URLs, and upserts observations and a summary. It does not send a client report. |
+| [`monthly-seo-manager.json`](workflows/monthly-seo-manager.json) | Reads enabled client configurations and calls the Client Worker. It has manual and monthly schedule triggers. |
+| [`monthly-seo-client-worker.json`](workflows/monthly-seo-client-worker.json) | Compares current and previous GSC and GA4 periods, adds PageSpeed and action-log context, integrates reviewed GEO observations and AI-referral measurements, creates a Gmail draft, and upserts a GEO summary. |
+| [`geo-browser-capture.json`](workflows/geo-browser-capture.json) | Reads 24 configured prompts, starts a browser-capture job for each, and records responses in a review queue. It does not mark them reviewed. |
+| [`geo-publish-reviewed-batch.json`](workflows/geo-publish-reviewed-batch.json) | Requires a complete batch of manually reviewed captures, normalizes cited URLs, and upserts observations and a summary. It does not send a client report. |
 
 The reporting worker can run with `geo_enabled=false`. To add reviewed GEO data, run capture, review its rows, publish the batch, then generate the monthly report. AI referral traffic in GA4 is a separate measurement from citations observed in browser answers.
 
@@ -45,3 +45,6 @@ The demo capture and publisher both use `DEMO-GEO-BASELINE-001` and expect 24 pr
 
 `examples/client-config.json` is a sample row for `seo_clients_config`. `examples/geo-prompts.json` contains the 24 prompt rows expected by the demo capture workflow. Import them into your own Sheets tabs or adapt the nodes to your data store.
 
+## More n8n projects by Raúl de Alba
+
+[Editorial operations](https://github.com/jraulda/seo-content-operations-n8n) · [SEO outreach](https://github.com/jraulda/seo-outreach-automation-n8n) · [Candidate screening](https://github.com/jraulda/agentic-candidate-screening-n8n)
